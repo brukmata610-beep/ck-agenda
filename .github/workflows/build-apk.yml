@@ -1,3 +1,4 @@
+
 name: Build CK Agenda APK
 
 'on':
@@ -32,9 +33,27 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
-      - name: Check Android internet permission
+
+      - name: Add Android internet permission
         run: |
-          grep -n "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
+          permission = '<uses-permission android:name="android.permission.INTERNET"/>'
+
+          if permission not in s:
+              s = s.replace('<application', f'{permission}\n    <application', 1)
+
+          p.write_text(s)
+
+          if permission not in s:
+              raise SystemExit("Permission was not added")
+
+          print("INTERNET permission confirmed!")
+          PY
+
       - name: Build APK
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -54,3 +73,4 @@ jobs:
           name: CK-Agenda-APK
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+          
