@@ -1,392 +1,3 @@
-
-import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-
-const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
-const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
-
-const navy = Color(0xFF142B49);
-const orange = Color(0xFFF28C28);
-
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-
-  if (supabaseUrl.isEmpty || supabaseAnonKey.isEmpty) {
-    runApp(const SetupRequiredApp());
-    return;
-  }
-
-  await Supabase.initialize(url: supabaseUrl, anonKey: supabaseAnonKey);
-  runApp(const CKAgendaApp());
-}
-
-class SetupRequiredApp extends StatelessWidget {
-  const SetupRequiredApp({super.key});
-
-  @override
-  Widget build(BuildContext context) => const MaterialApp(
-    home: Scaffold(
-      body: Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-            'CK AGENDA\n\nConfigure SUPABASE_URL e SUPABASE_ANON_KEY para iniciar.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 18),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-class CKAgendaApp extends StatelessWidget {
-  const CKAgendaApp({super.key});
-
-  @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'CK AGENDA',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(seedColor: orange),
-      scaffoldBackgroundColor: const Color(0xFFF6F7F9),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: navy,
-        foregroundColor: Colors.white,
-      ),
-    ),
-    home: const AuthGate(),
-  );
-}
-
-final db = Supabase.instance.client;
-
-// Converte valores digitados em reais para centavos.
-int? parseBrlToCents(String input) {
-  var value = input
-      .trim()
-      .replaceAll('R\$', '')
-      .replaceAll(' ', '');
-
-  if (value.isEmpty) return null;
-
-  if (value.contains(',')) {
-    value = value.replaceAll('.', '').replaceAll(',', '.');
-  } else if (value.contains('.')) {
-    final parts = value.split('.');
-    if (parts.length > 1 && parts.last.length == 3) {
-      value = value.replaceAll('.', '');
-    }
-  }
-
-  final number = double.tryParse(value);
-  if (number == null || number < 0) return null;
-
-  return (number * 100).round();
-}
-
-// Formata centavos para reais.
-String formatBrl(dynamic value) {
-  final cents = (num.tryParse(value.toString()) ?? 0).round();
-  final negative = cents < 0;
-  final absolute = cents.abs();
-
-  final reais = absolute ~/ 100;
-  final centavos = (absolute % 100).toString().padLeft(2, '0');
-
-  final formattedReais = reais.toString().replaceAllMapped(
-    RegExp(r'\B(?=(\d{3})+(?!\d))'),
-    (match) => '.',
-  );
-
-  return '${negative ? '-' : ''}R\$ $formattedReais,$centavos';
-}
-
-class AuthGate extends StatelessWidget {
-  const AuthGate({super.key});
-
-  @override
-  Widget build(BuildContext context) => StreamBuilder<AuthState>(
-    stream: db.auth.onAuthStateChange,
-    builder: (context, snapshot) {
-      if (db.auth.currentSession == null) return const LoginPage();
-      return const MainPage();
-    },
-  );
-}
-
-class LoginPage extends StatefulWidget {
-  const LoginPage({super.key});
-
-  @override
-  State<LoginPage> createState() => _LoginPageState();
-}
-
-class _LoginPageState extends State<LoginPage> {
-  final username = TextEditingController();
-  final password = TextEditingController();
-
-  bool busy = false;
-  String? error;
-
-  Future<void> signIn() async {
-    setState(() {
-      busy = true;
-      error = null;
-    });
-
-    try {
-      final result = await db.rpc('ck_login_email', params: {
-        'p_username': username.text.trim().toLowerCase(),
-      });
-
-      if (result == null || result.toString().isEmpty) {
-        throw Exception('Usuário não cadastrado. Confira o nome de usuário.');
-      }
-
-      await db.auth.signInWithPassword(
-        email: result.toString(),
-        password: password.text,
-      );
-    } on AuthException catch (e) {
-      if (mounted) {
-        setState(() => error =
-            'Não foi possível entrar. Confira usuário e senha. (${e.message})');
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => error = e.toString().replaceFirst('Exception: ', ''));
-      }
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    username.dispose();
-    password.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    body: Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                height: 88,
-                decoration: BoxDecoration(
-                  color: navy,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.calendar_month, color: orange, size: 40),
-                    SizedBox(width: 12),
-                    Text(
-                      'CK AGENDA',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 26,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 28),
-              const Text(
-                'Acesso dos proprietários',
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: username,
-                decoration: const InputDecoration(
-                  labelText: 'Usuário',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.person),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: password,
-                obscureText: true,
-                onSubmitted: (_) => signIn(),
-                decoration: const InputDecoration(
-                  labelText: 'Senha',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.lock),
-                ),
-              ),
-              if (error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Text(error!, style: const TextStyle(color: Colors.red)),
-                ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: busy ? null : signIn,
-                style: FilledButton.styleFrom(
-                  backgroundColor: navy,
-                  padding: const EdgeInsets.all(16),
-                ),
-                child: Text(busy ? 'Entrando...' : 'Entrar'),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Acesso exclusivo dos administradores da CK.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.black54, fontSize: 12),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-class MainPage extends StatefulWidget {
-  const MainPage({super.key});
-
-  @override
-  State<MainPage> createState() => _MainPageState();
-}
-
-class _MainPageState extends State<MainPage> {
-  int tab = 0;
-  String owner = 'Administrador';
-
-  @override
-  void initState() {
-    super.initState();
-    loadOwner();
-  }
-
-  Future<void> loadOwner() async {
-    try {
-      final data = await db
-          .from('ck_profiles')
-          .select('full_name')
-          .eq('id', db.auth.currentUser!.id)
-          .maybeSingle();
-
-      if (mounted && data != null) {
-        setState(() => owner = data['full_name'] as String);
-      }
-    } catch (_) {}
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final pages = [
-      Dashboard(owner: owner),
-      const RecordsPage(
-        table: 'ck_services',
-        title: 'Agenda',
-        fields: ['title', 'client_name', 'scheduled_at', 'status'],
-      ),
-      const RecordsPage(
-        table: 'ck_clients',
-        title: 'Clientes',
-        fields: ['name', 'phone', 'address', 'notes'],
-      ),
-      const FinancePage(),
-      const RecordsPage(
-        table: 'ck_quotes',
-        title: 'Orçamentos',
-        fields: ['client_name', 'description', 'total_cents', 'labor_only'],
-      ),
-    ];
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('CK AGENDA'),
-        actions: [
-          IconButton(
-            onPressed: () async => db.auth.signOut(),
-            icon: const Icon(Icons.logout),
-            tooltip: 'Sair',
-          ),
-        ],
-      ),
-      body: pages[tab],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: tab,
-        onDestinationSelected: (v) => setState(() => tab = v),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            label: 'Início',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.calendar_month),
-            label: 'Agenda',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.people),
-            label: 'Clientes',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.account_balance_wallet),
-            label: 'Financeiro',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.picture_as_pdf),
-            label: 'Orçamentos',
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class Dashboard extends StatelessWidget {
-  final String owner;
-
-  const Dashboard({super.key, required this.owner});
-
-  @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(16),
-    children: [
-      Text(
-        'Olá, $owner!',
-        style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-      ),
-      const Text('Dados compartilhados da CK Prestadora de Serviço.'),
-      const SizedBox(height: 16),
-      const Card(
-        child: ListTile(
-          leading: Icon(Icons.sync, color: orange),
-          title: Text('Banco de dados online'),
-          subtitle: Text(
-            'Os registros ficam disponíveis aos dois administradores.',
-          ),
-        ),
-      ),
-      const Card(
-        child: ListTile(
-          leading: Icon(Icons.shield, color: orange),
-          title: Text('Acesso protegido'),
-          subtitle: Text(
-            'Somente usuários autenticados podem consultar e alterar os dados.',
-          ),
-        ),
-      ),
-    ],
-  );
-}
-
 class RecordsPage extends StatefulWidget {
   final String table;
   final String title;
@@ -567,12 +178,14 @@ class _RecordsPageState extends State<RecordsPage> {
                     child: TextField(
                       controller: ctrls[f],
                       keyboardType: f == 'total_cents'
-                          ? const TextInputType.numberWithOptions(decimal: true)
+                          ? const TextInputType.numberWithOptions(
+                              decimal: true,
+                            )
                           : TextInputType.text,
                       maxLines: f == 'description' || f == 'notes' ? 4 : 1,
                       decoration: InputDecoration(
                         labelText: f == 'total_cents'
-                            ? 'Valor do orçamento (R$)'
+                            ? 'Valor do orçamento (R\$)'
                             : fieldLabel(f),
                         hintText: f == 'total_cents'
                             ? 'Ex.: 1.500,00'
@@ -635,7 +248,9 @@ class _RecordsPageState extends State<RecordsPage> {
           final cents = parseBrlToCents(value);
 
           if (cents == null) {
-            throw Exception('Digite um valor válido em reais. Ex.: 1.500,00');
+            throw Exception(
+              'Digite um valor válido em reais. Ex.: 1.500,00',
+            );
           }
 
           payload[f] = cents;
@@ -651,14 +266,18 @@ class _RecordsPageState extends State<RecordsPage> {
           (payload['total_cents'] == null ||
               payload['client_name'] == null ||
               payload['description'] == null)) {
-        throw Exception('Preencha cliente, descrição e valor do orçamento.');
+        throw Exception(
+          'Preencha cliente, descrição e valor do orçamento.',
+        );
       }
 
       await db.from(widget.table).insert(payload);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Registro salvo com sucesso!')),
+          const SnackBar(
+            content: Text('Registro salvo com sucesso!'),
+          ),
         );
       }
 
@@ -689,7 +308,197 @@ class _RecordsPageState extends State<RecordsPage> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.error_outline, color: Colors.red, size: 40),
+                    const Icon(
+                      Icons.error_outline,
+                      color: Colors.red,
+                      size: 40,
+                    ),
                     const SizedBox(height: 8),
                     Padding(
-                      padding: const Edge
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        error!,
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                    FilledButton(
+                      onPressed: fetch,
+                      child: const Text('Tentar novamente'),
+                    ),
+                  ],
+                ),
+              )
+            : RefreshIndicator(
+                onRefresh: fetch,
+                child: ListView(
+                  padding: const EdgeInsets.all(12),
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            widget.title,
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.bold,
+                              color: navy,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: add,
+                          icon: const Icon(
+                            Icons.add_circle,
+                            color: orange,
+                            size: 30,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (rows.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'Nenhum registro cadastrado. Toque em + para adicionar.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ...rows.map(
+                      (r) => Card(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        child: ListTile(
+                          onTap: () => showDetails(r),
+                          leading: CircleAvatar(
+                            backgroundColor: orange.withOpacity(0.15),
+                            child: Icon(
+                              widget.table == 'ck_clients'
+                                  ? Icons.person
+                                  : widget.table == 'ck_quotes'
+                                      ? Icons.picture_as_pdf
+                                      : Icons.event,
+                              color: orange,
+                            ),
+                          ),
+                          title: Text(
+                            (r['title'] ??
+                                    r['name'] ??
+                                    r['client_name'] ??
+                                    r['description'] ??
+                                    'Registro')
+                                .toString(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            widget.fields
+                                .where((f) => r[f] != null)
+                                .map(
+                                  (f) =>
+                                      '${fieldLabel(f)}: ${fieldValue(f, r[f])}',
+                                )
+                                .join('\n'),
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+    floatingActionButton: FloatingActionButton(
+      backgroundColor: orange,
+      foregroundColor: Colors.white,
+      onPressed: add,
+      child: const Icon(Icons.add),
+    ),
+  );
+}
+
+class FinancePage extends StatefulWidget {
+  const FinancePage({super.key});
+
+  @override
+  State<FinancePage> createState() => _FinancePageState();
+}
+
+class _FinancePageState extends State<FinancePage> {
+  List<Map<String, dynamic>> payments = [];
+  bool loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      final data = await db
+          .from('ck_payments')
+          .select()
+          .order('created_at', ascending: false);
+
+      if (mounted) {
+        setState(() {
+          payments = List<Map<String, dynamic>>.from(data);
+          loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total = payments.fold<int>(
+      0,
+      (sum, p) => sum + ((p['amount_cents'] ?? 0) as num).round(),
+    );
+
+    return RefreshIndicator(
+      onRefresh: load,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const Text(
+            'Financeiro',
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          Card(
+            child: ListTile(
+              title: const Text('Total registrado'),
+              subtitle: Text(formatBrl(total)),
+            ),
+          ),
+          const Text(
+            'Lançamentos',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          if (loading)
+            const Center(child: CircularProgressIndicator()),
+          ...payments.map(
+            (p) => Card(
+              child: ListTile(
+                title: Text(
+                  p['description']?.toString() ?? 'Pagamento',
+                ),
+                subtitle: Text(p['paid_at']?.toString() ?? ''),
+                trailing: Text(
+                  formatBrl(p['amount_cents'] ?? 0),
+                ),
+              ),
+            ),
+          ),
+          if (!loading && payments.isEmpty)
+            const Text('Nenhum pagamento cadastrado.'),
+        ],
+      ),
+    );
+  }
+}
