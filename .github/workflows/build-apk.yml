@@ -32,7 +32,9 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
-
+      - name: Check Android internet permission
+        run: |
+          grep -n "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml
       - name: Build APK
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
